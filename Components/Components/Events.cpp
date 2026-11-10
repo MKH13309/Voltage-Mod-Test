@@ -930,6 +930,7 @@ namespace Hooks
 				static auto nextBatch = std::chrono::steady_clock::now();
 				int requested = Events.bulkSpawn.load();
 				if (requested && !currentJob) {
+					if (!Events.saveData) Events.saveData = Core.saveData;
 					currentJob = requested;
 					index = 0;
 					paint = 0;
