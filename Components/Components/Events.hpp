@@ -1,6 +1,9 @@
 #pragma once
 #include "../Component.hpp"
 #include "../../nlohmann.hpp"
+#include <deque>
+#include <mutex>
+#include <atomic>
 #define CURL_STATICLIB
 #define RESULT_DECL void*const Result
 
@@ -350,6 +353,11 @@ public:
 	int32_t OldSaveTick = 0;
 	bool resettitle = false;
 	bool spawntitles = false;
+	std::atomic<int> bulkSpawn{ 0 };
+	std::atomic<int> bulkDone{ 0 };
+	std::atomic<int> bulkTotal{ 0 };
+	std::atomic<bool> bulkCancel{ false };
+	std::atomic<int> bulkResult{ 0 };
 	bool customavatar = false;
 	FString funnytexxtasdasd;
 	STextureData ImGuiThumbnailToDisplay;
@@ -378,7 +386,7 @@ public:
 	std::vector<SProductData> productsToSpawn;
 	bool multiSpawnProds;
 	bool needToGoMenu;
-	bool showconsoleterminalwindow = true;
+	bool showconsoleterminalwindow = false;
 	std::string ipv4pub = "Not Found";
 	UClubDetails_X* voltclubdets = nullptr;
 	UGFxData_ClubDetails_TA* voltgfxclubdets = nullptr;
@@ -479,7 +487,6 @@ public:
 	PredictedPoint predictedBallPoints[1000];
 	std::vector<int> paintValues = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
 	std::vector<int> certValues = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-	std::map<std::string, std::string> PsyNetMessages;
 	std::vector<int> bmproducts;
 	std::vector<int> exoproducts;
 	std::vector<int> impproducts;
@@ -514,7 +521,7 @@ public:
 	std::vector<STitleData> TitlesForImGui;
 	FLinearColor primarycolor = { 0, 0, 1 };
 	FLinearColor secondarycolor = { 0, 0, 1 };;
-	UPlayerTitleConfig_X* titleConfig = nullptr;
+	UTitleConfig_X* titleConfig = nullptr;
 	UTexture2DDynamic* voltageicon = nullptr;
 	UGameViewportClient* viewportClie = nullptr;
 	std::vector<SOnlineProductData> saveDataProducts;
@@ -593,6 +600,7 @@ public:
 	std::vector<std::string> PaintsForImGui;
 	std::vector<std::string> QualitiesForImGui;
 	std::vector<std::string> CertsForImGui;
+	std::mutex rankPlaylistsMutex;
 	std::vector<std::string> PlaylistsForRankEditing;
 	std::string selectedplaylisttoedit;
 	std::string itemToSpawnLabel;
@@ -726,14 +734,22 @@ public:
 	int changemenubgto;
 	FUniqueNetId netid;
 	bool psynettrafficpoo = false;
-	int totalrequests;
 	std::vector<std::string> RPCStrings;
 	std::string relayBody;
 	int currentrpctosendhehe;
 	std::vector<URPC_X*> RPCs;
-	std::vector<std::string> psynettrafficlogs;
-	std::vector<std::string> psynettrafficbodies;
-	std::vector<std::string> psynettrafficheaders;
+	struct TrafficEntry { std::string title, headers, body; };
+	void AddTraffic(std::string title, std::string headers, std::string body);
+	std::deque<TrafficEntry> TrafficSnapshot();
+	void RememberPsyNetRequest(const std::string& id, const std::string& service);
+	std::string TakePsyNetService(const std::string& id);
+
+private:
+	std::mutex trafficMutex;
+	std::deque<TrafficEntry> traffic;
+	std::map<std::string, std::string> psyNetMessages;
+
+public:
 	std::vector<std::vector<uint8_t>> psynettrafficimages;
 	int psynettrafficimage;
 	bool setblackcar = false;
@@ -751,7 +767,6 @@ public:
 	bool disableinventorysyncs = false;
 	bool openpcccrate = false;
 	std::vector<unsigned char> decryptedPackets;
-	static inline bool ProcessInternalToBeHooked = true;
 	std::vector<TMap<URPCQueue_X_eventCreateBatchSingleRPC_Params*, UPsyNetMessenger_X_execEventMessageReceived_Params*>> requestresponsemaps;
 	static bool IsDetoured();
 	static void AttachDetour(const ProcessEventType& detourFunction); // Redirects the process event virtual function to our own void, for us to manually process later to the typedef.
@@ -759,7 +774,6 @@ public:
 	static void ProcessEventDetour(class UObject* caller, class UFunction* function, void* params, void* result); // Process event gets detoured to this function, then we manually proxy it through to "ProcessEvent".
 	static bool IsEventBlacklisted(uint32_t functionIndex);
 	static void ProcessInternalDetour(class UObject* Caller, struct FFrame& Stack, RESULT_DECL);
-	static void HookProcessInternal(class UFunction* Function);
 	static void AttachProcessInternalDetour(const ProcessInternalType& detourFunction);
 	static bool IsProcessInternalDetoured();
 	void UnhookEvent(const std::string& function);

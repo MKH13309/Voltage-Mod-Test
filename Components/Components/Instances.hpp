@@ -200,25 +200,6 @@ public:
 		writer->write(ActualJson, &outputFileStream);
 	}
 
-	FName AddFName(std::string name) {
-		FNameEntry* nameEntry = new FNameEntry;
-
-		const char* Char = name.c_str();
-
-		const size_t cSize = strlen(Char) + 1;
-
-		wchar_t wchart[1024];
-		mbstowcs(wchart, Char, cSize);
-
-		memcpy(&nameEntry->Name, &wchart, 1024);
-
-		GNames->Add(nameEntry);
-
-		FName test(wchart);
-
-		return test;
-	}
-
 	std::future<std::string> invoke(std::string const& url, std::string const& body) {
 		return std::async(std::launch::async,
 			[](std::string const& url, std::string const& body) mutable {
@@ -352,13 +333,13 @@ public:
 
 			if (staticClass && UObject::GObjObjects())
 			{
-				int32_t numObjects = UObject::GObjObjects()->Num();
+				int32_t numObjects = UObject::GObjObjects()->size();
 				for (int32_t i = numObjects - 1; i >= 0; i--)
 				{
 					if (i >= numObjects)
 						continue;
 
-					UObject* uObject = UObject::GObjObjects()->At(i);
+					UObject* uObject = UObject::GObjObjects()->at(i);
 
 					if (uObject && uObject->IsA(staticClass))
 					{
@@ -383,13 +364,13 @@ public:
 
 			if (staticClass && Events.saveData)
 			{
-				int32_t numObjects = Events.saveData->SaveObjects.Num();
+				int32_t numObjects = Events.saveData->SaveObjects.size();
 				for (int32_t i = numObjects - 1; i >= 0; i--)
 				{
 					if (i >= numObjects)
 						continue;
 
-					UObject* uObject = Events.saveData->SaveObjects.At(i);
+					UObject* uObject = Events.saveData->SaveObjects.at(i);
 
 					if (uObject && uObject->IsA(staticClass))
 					{
@@ -411,13 +392,13 @@ public:
 
 			if (staticClass && UObject::GObjObjects())
 			{
-				int32_t numObjects = UObject::GObjObjects()->Num();
+				int32_t numObjects = UObject::GObjObjects()->size();
 				for (int32_t i = numObjects - 1; i >= 0; i--)
 				{
 					if (i >= numObjects)
 						continue;
 
-					UObject* uObject = UObject::GObjObjects()->At(i);
+					UObject* uObject = UObject::GObjObjects()->at(i);
 
 					if (uObject && uObject->IsA(staticClass))
 					{
@@ -496,9 +477,9 @@ public:
 
 			if (staticClass)
 			{
-				for (int32_t i = UObject::GObjObjects()->Num(); i > 0; i--)
+				for (int32_t i = UObject::GObjObjects()->size(); i > 0; i--)
 				{
-					UObject* uObject = UObject::GObjObjects()->At(i);
+					UObject* uObject = UObject::GObjObjects()->at(i);
 
 					if (dynamic_cast<T*>(uObject) && uObject && uObject->IsA(staticClass))
 					{
@@ -527,9 +508,9 @@ public:
 
 			if (staticClass)
 			{
-				for (int32_t i = 0; i < UObject::GObjObjects()->Num(); i++)
+				for (int32_t i = 0; i < UObject::GObjObjects()->size(); i++)
 				{
-					UObject* uObject = UObject::GObjObjects()->At(i);
+					UObject* uObject = UObject::GObjObjects()->at(i);
 
 					if (uObject && uObject->IsA(staticClass))
 					{
@@ -620,7 +601,7 @@ public:
 		titleData.GlowColor = Colors::HexToColor(titleGlow).UnrealColor();
 
 		// Make sure the title is valid
-		if (titleData.Text.IsValid())
+		if (!titleData.Text.empty())
 		{
 			// Now that we have our title, get an instance of the datastore so we can change our titles
 			UGFxDataStore_X* dataStore = GetInstanceOf<UGFxDataStore_X>();
@@ -701,9 +682,9 @@ public:
 		if (!OldTexture || !NewTexture)
 			return false;
 
-		for (int32_t i = UObject::GObjObjects()->Num(); i > 0; i--)
+		for (int32_t i = UObject::GObjObjects()->size(); i > 0; i--)
 		{
-			UObject* CurrentObject = UObject::GObjObjects()->At(i);
+			UObject* CurrentObject = UObject::GObjObjects()->at(i);
 
 			if (CurrentObject->IsA(UMaterialInstanceConstant::StaticClass()))
 			{
@@ -822,7 +803,7 @@ public:
 
 		int32_t TempSizeX = TextureA->SizeX;
 		int32_t TempSizeY = TextureA->SizeY;
-		uint8_t TempFormat = TextureA->Format;
+		auto TempFormat = TextureA->Format;
 
 		// Step 2: Assign TextureB's resource to TextureA.
 		memcpy_s(&TextureA->Resource, sizeof(FPointer), &TextureB->Resource, sizeof(FPointer));
@@ -877,7 +858,7 @@ public:
 
 				if (thumbnail2D)
 				{
-					thumbnail2D->Format = (uint8_t)EPixelFormat::PF_A16B16G16R16;
+					thumbnail2D->Format = EPixelFormat::PF_A16B16G16R16;
 					thumbnail2D->CompressionNone = 1;
 					thumbnail2D->bUseAlphaInThumbnail = true;
 
@@ -890,7 +871,7 @@ public:
 
 				if (thumbnail2D)
 				{
-					thumbnail2D->Format = (uint8_t)EPixelFormat::PF_A16B16G16R16;
+					thumbnail2D->Format = EPixelFormat::PF_A16B16G16R16;
 					thumbnail2D->CompressionNone = 1;
 					thumbnail2D->bUseAlphaInThumbnail = true;
 
@@ -972,7 +953,7 @@ public:
 				info.GlowInfo.GlowOuterRadius.Y = 1.f;
 
 				// Draw the text..
-				canvas->DrawTextW(to_fstring(Text), NULL, 32, 32, info);
+				canvas->DrawTextWin(to_fstring(Text), false, 32, 32, info);
 				//canvas->DrawTile(Texture, 0, 0, 0, 0, 0, 0, {}, 1, (uint8_t)ECanvasBlendMode::BLEND_CANVAS_AlphaComposite);
 			}
 		}
@@ -999,7 +980,7 @@ public:
 				//canvas->SizeY = SizeY;
 
 				// Draw the texture..
-				canvas->DrawTextureW(Texture, 1.f);
+				canvas->DrawTextureWin(Texture, 1.f);
 				//canvas->DrawTile(Texture, 0, 0, 0, 0, 0, 0, {}, 1, (uint8_t)ECanvasBlendMode::BLEND_CANVAS_AlphaComposite);
 			}
 		}
@@ -1017,7 +998,7 @@ public:
 			canvas->SizeY = SizeY;
 
 			// Draw the texture..
-			canvas->DrawPixel(SizeX, SizeY, Colors::ColorToLinear(Pixel).UnrealColor(), (uint8_t)EBlendMode::BLEND_Opaque);
+			canvas->DrawPixel(SizeX, SizeY, Colors::ColorToLinear(Pixel).UnrealColor(), EBlendMode::BLEND_Opaque);
 		}
 	}
 
@@ -1041,7 +1022,7 @@ public:
 
 	void ConvertBGRAtoRGBA(TArray<uint8_t> ImageData)
 	{
-		const int32_t NumPixels = ImageData.Num() / 4; // Each pixel has 4 bytes (BGRA)
+		const int32_t NumPixels = ImageData.size() / 4; // Each pixel has 4 bytes (BGRA)
 		for (int32_t i = 0; i < NumPixels; i++)
 		{
 			const int32_t Index = i * 4;
@@ -1053,7 +1034,7 @@ public:
 
 	void ConvertRGBAToARGB(TArray<uint8_t> ImageData)
 	{
-		const int32_t NumPixels = ImageData.Num() / 4; // Each pixel has 4 bytes (RGBA)
+		const int32_t NumPixels = ImageData.size() / 4; // Each pixel has 4 bytes (RGBA)
 		for (int32_t i = 0; i < NumPixels; i++)
 		{
 			const int32_t Index = i * 4;
@@ -1065,14 +1046,14 @@ public:
 
 	UTexture2DDynamic* BytesToTexture(TArray<uint8_t> bytes)
 	{
-		int32_t bytesCount = bytes.Num();
+		int32_t bytesCount = bytes.size();
 		if (bytesCount > 1)
 		{
 			UTexture2DDynamic* customtexture = CreateInstance<UTexture2DDynamic>();
 
 			if (customtexture)
 			{
-				customtexture->Init(50, 50, 2, true);
+				customtexture->Init(50, 50, EPixelFormat::PF_A8R8G8B8, true);
 				customtexture->UpdateMipFromPNG(0, bytes);
 
 				return customtexture;
@@ -1087,7 +1068,7 @@ public:
 		UTexture2DDynamic* staticTexture = GetDefaultInstanceOf<UTexture2DDynamic>();
 
 		if (staticTexture) {
-			return staticTexture->Create(50, 50, (uint8_t)EPixelFormat::PF_A8R8G8B8, true);
+			return staticTexture->Create(50, 50, EPixelFormat::PF_A8R8G8B8, true);
 		}
 
 		return nullptr;
@@ -1394,12 +1375,12 @@ public:
 			certData = CertifiedAttribute->InstanceOnlineProductAttribute();
 			certData.Value = to_fstring(std::to_string(certId));
 
-			QualityAttribute->Quality = -1;
+			QualityAttribute->Quality = static_cast<EProductQuality>(255);
 			qualityData = QualityAttribute->InstanceOnlineProductAttribute();
 
 			if (productId == 35 || productId == 36 || productId == 45 || productId == 52 || productId == 44 || productId == 62 || productId == 63 || productId == 53 || productId == 23 || productId == 22 || productId == 30 || productId == 25 || productId == 31 || productId == 28)
 			{
-				QualityAttribute->Quality = 4;
+				QualityAttribute->Quality = EProductQuality::EPQ_Import;
 				qualityData = QualityAttribute->InstanceOnlineProductAttribute();
 			}
 
@@ -1421,11 +1402,11 @@ public:
 			productData.SeriesID = seriesId;
 			productData.TradeHold = CONST_TRADEHOLD_P2P;
 			productData.AddedTimestamp = std::chrono::system_clock::now().time_since_epoch().count();
-			productData.Attributes.Add(qualityData);
-			productData.Attributes.Add(paintedData);
-			productData.Attributes.Add(certData);
+			productData.Attributes.push_back(qualityData);
+			productData.Attributes.push_back(paintedData);
+			productData.Attributes.push_back(certData);
 
-			UOnlineProduct_TA* onlineProduct = GetInstanceOf<USaveData_TA>()->GiveOnlineProductData(productData, L"");
+			UOnlineProduct_TA* onlineProduct = GetInstanceOf<USaveData_TA>()->GiveOnlineProductData(productData, L"", 0.0f, false);
 		}
 	}
 
@@ -1729,9 +1710,9 @@ public:
 	{
 		UClass* objectClass = (UClass*)U::StaticClass();
 
-		for (int i = UObject::GObjObjects()->Num(); i > 0; i--)
+		for (int i = UObject::GObjObjects()->size(); i > 0; i--)
 		{
-			UObject* checkObject = UObject::GObjObjects()->At(i);
+			UObject* checkObject = UObject::GObjObjects()->at(i);
 
 			if (checkObject && checkObject->IsA(objectClass))
 			{
@@ -1855,7 +1836,7 @@ public:
 			{
 				FString Message = L"";
 
-				Events.saveData->GiveOnlineProduct(onlineProduct, Message);
+				Events.saveData->eventGiveOnlineProduct(onlineProduct, Message, 0.0f);
 				Events.saveData->GiveOnlineProductHelper(onlineProduct);
 				Events.saveData->OnNewOnlineProduct(onlineProduct, Message);
 				Events.saveData->EventNewOnlineProduct(Events.saveData, onlineProduct, Message);
@@ -1985,7 +1966,7 @@ public:
 	bool SpawnTitle(std::string titleId)
 	{
 		TArray<FOnlineProductAttribute> attributes;
-		attributes.Add({ L"TitleId", to_fstring(titleId) });
+		attributes.push_back({ L"TitleId", to_fstring(titleId) });
 
 		if (SpawnProduct(3036, attributes))
 			return true;

@@ -1,4 +1,4 @@
-﻿#include "Events.hpp"
+#include "Events.hpp"
 #include "../Includes.hpp"
 
 using namespace nlohmann;
@@ -104,6 +104,35 @@ TArray<UTexture*> adtextures;
 int ahudtick = 0;
 int adtick = 0;
 
+namespace {
+std::string VoltageUtf8(const FString& text)
+{
+    auto wide = text.ToWideString();
+    if (wide.empty()) return {};
+    int count = WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), nullptr, 0, nullptr, nullptr);
+    if (!count) return {};
+    std::string utf8(count, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), utf8.data(), count, nullptr, nullptr);
+    return utf8;
+}
+
+std::string VoltageTitleId(const FName& id)
+{
+    auto name = id.ToString();
+    if (id.GetInstance() > 0) name += "_" + std::to_string(id.GetInstance() - 1);
+    return name;
+}
+
+void ExportVoltageCatalog(const char* file, const char* key, const nlohmann::json& entries)
+{
+    std::ofstream output(file, std::ios::binary);
+    output << nlohmann::json{{key, entries}}.dump(2) << '\n';
+    output.close();
+    if (output) Console.Success("Exported " + std::to_string(entries.size()) + " records to " + file);
+    else Console.Error(std::string("Could not write ") + file);
+}
+}
+
 namespace Hooks
 {
 	void HUDPostRender(PreEvent& event)
@@ -170,7 +199,7 @@ namespace Hooks
 
 		//			FVector finalpos = Instances.minusVector(predictedBounceLocation, { 5, 5 });
 		//			canvas->SetPos(finalpos.X, finalpos.Y, finalpos.Z);
-		//			canvas->DrawTile(Events.voltageicon, 10, 10, 0, 0, 1, 1, FRainbowColor::GetLinear().UnrealColor(), 0, (uint8_t)EBlendMode::BLEND_Opaque);
+		//			canvas->DrawTile(Events.voltageicon, 10, 10, 0, 0, 1, 1, FRainbowColor::GetLinear().UnrealColor(), 0, EBlendMode::BLEND_Opaque);
 		//			canvas->DrawRect(10, 10, Events.voltageicon);
 		//		}
 		//		currentBallLocation2D = newPredictedLocation2D;
@@ -229,16 +258,26 @@ namespace Hooks
 				for (int j = 0; j < 19; j++)
 				{
 					TArray< FOnlineProductAttribute> attrs;
-					attrs.Add({ L"NoNotify" });
-					attrs.Add({ L"Painted", Instances.to_fstring(std::to_string(j)) });
-					Events.saveData->GiveOnlineProductDataNoNotify({ product.ID , Instances.GeneratePIID(product.ID), 0, attrs, 0, Instances.GetTimestampLong()});
+					attrs.push_back({ L"NoNotify" });
+					attrs.push_back({ L"Painted", Instances.to_fstring(std::to_string(j)) });
+					FOnlineProductData data{};
+					data.ProductID = product.ID;
+					data.InstanceID = Instances.GeneratePIID(product.ID);
+					data.Attributes = attrs;
+					data.AddedTimestamp = Instances.GetTimestampLong();
+					Events.saveData->GiveOnlineProductDataNoNotify(data);
 				}
 			}
 			else 
 			{
 				TArray< FOnlineProductAttribute> attrs;
-				attrs.Add({ L"NoNotify" });
-				Events.saveData->GiveOnlineProductDataNoNotify({ product.ID , Instances.GeneratePIID(product.ID), 0, attrs, 0, Instances.GetTimestampLong() });
+				attrs.push_back({ L"NoNotify" });
+				FOnlineProductData data{};
+				data.ProductID = product.ID;
+				data.InstanceID = Instances.GeneratePIID(product.ID);
+				data.Attributes = attrs;
+				data.AddedTimestamp = Instances.GetTimestampLong();
+				Events.saveData->GiveOnlineProductDataNoNotify(data);
 			}
 		}
 	}
@@ -339,28 +378,8 @@ namespace Hooks
 			}
 
 			if (!Events.titleConfig)
-				Events.titleConfig = Instances.GetInstanceOf<UPlayerTitleConfig_X>();				
+				Events.titleConfig = Instances.GetInstanceOf<UTitleConfig_X>();
 
-			if (Events.spawntitles == true) {
-				for (STitleData& title : Events.TitlesForImGui)
-				{
-					if (title.titletext == "null")
-						continue;
-
-					FOnlineProductData product;
-
-					product.AddedTimestamp = Instances.GetTimestampLong();
-
-					product.ProductID = 3036;
-
-					product.Attributes.Add({ L"TitleId", Instances.to_fstring(title.titleid)});
-
-					product.InstanceID = Instances.GeneratePIID(3036);
-
-					Events.saveData->GiveOnlineProductNoNotify(Events.saveData->GiveOnlineProductData(product, L""));
-				}
-				Events.spawntitles = false;
-			}
 			if (Events.refreshtitle == true) {
 				// Make request to our Paid Custom Title database
 
@@ -398,7 +417,7 @@ namespace Hooks
 
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
-							if (product->Quality == 6) {
+							if (static_cast<int>(product->Quality) == 6) {
 								Events.bmproducts.push_back(product->GetID());
 							}
 						}
@@ -410,7 +429,7 @@ namespace Hooks
 					if (product) {
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
-							if (product->Quality == 5 || product->Quality == 6) {
+							if (static_cast<int>(product->Quality) == 5 || static_cast<int>(product->Quality) == 6) {
 								Events.exoproducts.push_back(product->GetID());
 							}
 						}
@@ -423,7 +442,7 @@ namespace Hooks
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
 							int productId = product->GetID();
-							if (product->Quality == 4 || product->Quality == 5 || product->Quality == 6) {
+							if (static_cast<int>(product->Quality) == 4 || static_cast<int>(product->Quality) == 5 || static_cast<int>(product->Quality) == 6) {
 								Events.impproducts.push_back(productId);
 							}
 							if (productId == 35 || productId == 36 || productId == 45 || productId == 52 || productId == 44 || productId == 62 || productId == 63 || productId == 53 || productId == 23 || productId == 22 || productId == 30 || productId == 25 || productId == 31 || productId == 28)
@@ -440,7 +459,7 @@ namespace Hooks
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
 							int productId = product->GetID();
-							if (product->Quality == 3 || product->Quality == 4 || product->Quality == 5) {
+							if (static_cast<int>(product->Quality) == 3 || static_cast<int>(product->Quality) == 4 || static_cast<int>(product->Quality) == 5) {
 								Events.vrproducts.push_back(productId);
 							}
 						}
@@ -453,7 +472,7 @@ namespace Hooks
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
 							int productId = product->GetID();
-							if (product->Quality == 2 || product->Quality == 3 || product->Quality == 4) {
+							if (static_cast<int>(product->Quality) == 2 || static_cast<int>(product->Quality) == 3 || static_cast<int>(product->Quality) == 4) {
 								Events.raproducts.push_back(productId);
 							}
 						}
@@ -466,7 +485,7 @@ namespace Hooks
 						bool licensedandpaint = product->IsPaintable() && product->IsLicensed() == false;
 						if (licensedandpaint) {
 							int productId = product->GetID();
-							if (product->Quality == 1 || product->Quality == 2 || product->Quality == 3) {
+							if (static_cast<int>(product->Quality) == 1 || static_cast<int>(product->Quality) == 2 || static_cast<int>(product->Quality) == 3) {
 								Events.uncproducts.push_back(productId);
 							}
 						}
@@ -537,23 +556,14 @@ namespace Hooks
 			}
 
 			  if (Events.TitlesForImGui.size() == 0) {
-			  	if (!Events.titleConfig)
-			  		Events.titleConfig = Instances.GetInstanceOf<UPlayerTitleConfig_X>();
-				int autoTour = 0;
-			  	for (int i = 0; i < Events.titleConfig->Titles.Num(); i++) {
-					std::string titleId = Events.titleConfig->Titles[i].Id.ToString();
-					if (!titleId.find("AutoTour"))
-						autoTour++;
-					if (autoTour == 1)
-						titleId = titleId + "_1";
-					else if (autoTour == 2) {
-						titleId = titleId + "_2";
-						autoTour = 0;
-					}
-			  		Events.TitlesForImGui.push_back({ titleId, Events.titleConfig->Titles[i].Text.ToString(), Events.titleConfig->Titles[i].Color, Events.titleConfig->Titles[i].GlowColor});
-			  	}
+				if (!Events.titleConfig)
+					Events.titleConfig = Instances.GetInstanceOf<UTitleConfig_X>();
+				if (Events.titleConfig) for (int i = 0; i < Events.titleConfig->Titles.size(); i++) {
+					const auto& title = Events.titleConfig->Titles[i];
+					Events.TitlesForImGui.push_back({VoltageTitleId(title.Id), VoltageUtf8(title.Text), title.Color, title.GlowColor});
+				}
 			  }
-			  if (Events.ProductPaints.size() == 0)
+			  if (Events.PaintDatabase && Events.ProductPaints.empty())
 			  {
 				  for (UProductPaint_TA* paint : Events.PaintDatabase->Paints) {
 					  if (!paint) continue;
@@ -564,49 +574,50 @@ namespace Hooks
 					  Events.ProductPaints.push_back(sPD);
 				  }
 			  }
-			  if (Events.ProductsForImGui.size() == 0) {
-			  	for (UProduct_TA* product : Events.ProductDatabase->Products_New) {
-			  		if (!product) continue;
+			  if (Events.ProductDatabase && Events.ProductsForImGui.empty()) {
+				for (UProduct_TA* product : Events.ProductDatabase->Products_New) {
+					if (!product) continue;
 					SProductData sPD;
 					sPD.ID = product->GetID();
 					sPD.Label = product->Label.ToString();
-					sPD.Quality = product->Quality;
+					sPD.Quality = static_cast<int>(product->Quality);
 					sPD.Series = 0;
-					sPD.Slot = product->Slot->Label.ToString();
+					sPD.Slot = product->Slot ? product->Slot->Label.ToString() : "Other";
 					if (product->RequiredProduct)
 					{
 						sPD.RequiredProduct.ID = product->RequiredProduct->GetID();
 						sPD.RequiredProduct.Label = product->RequiredProduct->Label.ToString();
-						sPD.RequiredProduct.Quality = product->RequiredProduct->Quality;
+						sPD.RequiredProduct.Quality = static_cast<int>(product->RequiredProduct->Quality);
 						sPD.RequiredProduct.Series = 0;
-						sPD.RequiredProduct.Slot = product->RequiredProduct->Slot->Label.ToString();
+						sPD.RequiredProduct.Slot = product->RequiredProduct->Slot ? product->RequiredProduct->Slot->Label.ToString() : "Other";
 						sPD.RequiredProduct.Paintable = product->RequiredProduct->IsPaintable();
 						sPD.RequiredProduct.Hash = product->RequiredProduct->GetHashID();
 					}
 					sPD.Paintable = product->IsPaintable();
 					//Console.Write(sPD.Paintable ? "true" : "false");
 					sPD.Hash = product->GetHashID();
-			  		Events.ProductsForImGui.push_back(sPD);
-			  	}
+					Events.ProductsForImGui.push_back(sPD);
+				}
+                Console.Write("[Inventory] Loaded " + std::to_string(Events.ProductsForImGui.size()) + " products.");
 			  }
-			  if (Events.PaintsForImGui.size() == 0) {
+			  if (Events.PaintDatabase && Events.PaintsForImGui.empty()) {
 				  Events.PaintsForImGui.push_back("None");
-			  	for (UProductPaint_TA* paint : Events.PaintDatabase->Paints) {
-			  		if (!paint) continue;
-			  		Events.PaintsForImGui.push_back(paint->Label.ToString());
-			  	}
+				for (UProductPaint_TA* paint : Events.PaintDatabase->Paints) {
+					if (!paint) continue;
+					Events.PaintsForImGui.push_back(paint->Label.ToString());
+				}
 			  }
 			  if (Events.QualitiesForImGui.size() == 0) {
-			  	Events.QualitiesForImGui.push_back("Default");
-			  	Events.QualitiesForImGui.push_back("Uncommon");
-			  	Events.QualitiesForImGui.push_back("Rare");
-			  	Events.QualitiesForImGui.push_back("Very Rare");
-			  	Events.QualitiesForImGui.push_back("Import");
-			  	Events.QualitiesForImGui.push_back("Exotic");
-			  	Events.QualitiesForImGui.push_back("Black Market");
-			  	Events.QualitiesForImGui.push_back("Premium");
-			  	Events.QualitiesForImGui.push_back("Limited");
-			  	Events.QualitiesForImGui.push_back("Legacy");
+				Events.QualitiesForImGui.push_back("Default");
+				Events.QualitiesForImGui.push_back("Uncommon");
+				Events.QualitiesForImGui.push_back("Rare");
+				Events.QualitiesForImGui.push_back("Very Rare");
+				Events.QualitiesForImGui.push_back("Import");
+				Events.QualitiesForImGui.push_back("Exotic");
+				Events.QualitiesForImGui.push_back("Black Market");
+				Events.QualitiesForImGui.push_back("Premium");
+				Events.QualitiesForImGui.push_back("Limited");
+				Events.QualitiesForImGui.push_back("Legacy");
 			  }
 			  if (Events.CertsForImGui.size() == 0) {
 				  Events.CertsForImGui.push_back("None");
@@ -638,8 +649,7 @@ namespace Hooks
 				if (!Events.saveData)
 					Events.saveData = Instances.GetInstanceOf<USaveData_TA>();
 
-				if (Events.saveData)
-					Events.saveData->SyncOnlineProducts();
+				Console.Notify("Inventory reset is unavailable in this offline build.");
 
 				Events.syncinventory = false;
 			}
@@ -652,7 +662,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 0;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 0;
 
 					if (qualityad) {
 
@@ -665,7 +675,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -679,7 +689,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 1;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 1;
 
 					if (qualityad) {
 
@@ -692,7 +702,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -706,7 +716,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 2;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 2;
 
 					if (qualityad) {
 
@@ -719,7 +729,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -733,7 +743,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 3;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 3;
 
 					if (qualityad) {
 
@@ -746,7 +756,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -760,7 +770,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 4;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 4;
 
 					if (qualityad) {
 
@@ -773,7 +783,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -787,7 +797,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 5;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 5;
 
 					if (qualityad) {
 
@@ -800,7 +810,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -814,7 +824,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 6;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 6;
 
 					if (qualityad) {
 
@@ -827,7 +837,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -841,7 +851,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 7;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 7;
 
 					if (qualityad) {
 
@@ -854,7 +864,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -868,7 +878,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 8;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 8;
 
 					if (qualityad) {
 
@@ -881,7 +891,7 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
@@ -895,7 +905,7 @@ namespace Hooks
 					if (!product)
 						continue;
 
-					bool qualityad = product->GetQuality() == 9;
+					bool qualityad = static_cast<int>(product->GetQuality()) == 9;
 
 					if (qualityad) {
 
@@ -908,65 +918,87 @@ namespace Hooks
 							else
 								onlineProduct->AddedTimestamp = -1;
 
-							Events.saveData->GiveOnlineProduct(onlineProduct, L"");
+							Events.saveData->eventGiveOnlineProduct(onlineProduct, L"", 0.0f);
 						}
 					}
 				}
 			}
-			if (Events.spawneveryitem == true) {
-				Events.spawneveryitem = false;
-				if (Events.saveData)
-				{
-					UOnlineProduct_TA* onlineProduct = Instances.CreateInstance<UOnlineProduct_TA>();
-					TArray<FOnlineProductAttribute> Attributes;
-					Attributes.Add({ L"NoNotify" });
-					for (SProductData& productData : Events.ProductsForImGui)
-						Events.saveData->GiveOnlineProductNoNotify(onlineProduct->InstanceTempOnlineProduct(productData.Hash));
+			{
+				static int currentJob = 0;
+				static size_t index = 0;
+				static int paint = 0;
+				static auto nextBatch = std::chrono::steady_clock::now();
+				int requested = Events.bulkSpawn.load();
+				if (requested && !currentJob) {
+					currentJob = requested;
+					index = 0;
+					paint = 0;
+					Events.bulkDone = 0;
+					Events.bulkResult = 0;
+					Events.bulkCancel = false;
+					int total = 0;
+					if (currentJob == 3) {
+						for (const auto& title : Events.TitlesForImGui)
+							if (!title.titleid.empty() && !title.titletext.empty() && title.titletext != "null") ++total;
+					} else {
+						for (const auto& item : Events.ProductsForImGui)
+							total += currentJob == 2 && item.Paintable ? 19 : 1;
+					}
+					Events.bulkTotal = total;
+					nextBatch = std::chrono::steady_clock::now();
+					if (!Events.saveData || !total) {
+						Events.bulkResult = 3;
+						currentJob = 0;
+						Events.bulkSpawn = 0;
+					}
 				}
-			}
-			if (Events.spawneveryitempainted) {
-				Events.spawneveryitempainted = false;
-				if (Events.saveData)
-				{
-					for (SProductData& productData : Events.ProductsForImGui)
-					{
-						if (productData.Paintable)
-						{
-							for (int i = 0; i < 19; i++)
-							{
-								FOnlineProductData product;
-
-								product.AddedTimestamp = Instances.GetTimestampLong();
-
-								product.ProductID = productData.ID;
-
-								product.SeriesID = productData.Series;
-
-								product.Attributes.Add({ L"NoNotify" });
-
-								product.Attributes.Add({ L"Painted", Instances.to_fstring(std::to_string(i)) });
-
-								product.InstanceID = Instances.GeneratePIID(product.ProductID);
-
-								Events.saveData->GiveOnlineProductNoNotify(Events.saveData->GiveOnlineProductData(product, L""));
-							}
-						}
-						else {
-							FOnlineProductData product;
-
+				if (currentJob && Events.bulkCancel.exchange(false)) {
+					Events.bulkResult = 2;
+					currentJob = 0;
+					Events.bulkSpawn = 0;
+				}
+				if (currentJob && std::chrono::steady_clock::now() >= nextBatch) {
+					int spawned = 0;
+					while (spawned < 250 && Events.saveData) {
+						if (currentJob == 3) {
+							if (index >= Events.TitlesForImGui.size()) break;
+							const auto& title = Events.TitlesForImGui[index++];
+							if (title.titleid.empty() || title.titletext.empty() || title.titletext == "null") continue;
+							std::wstring id(title.titleid.begin(), title.titleid.end());
+							FOnlineProductData product{};
 							product.AddedTimestamp = Instances.GetTimestampLong();
-
-							product.ProductID = productData.ID;
-
-							product.SeriesID = productData.Series;
-
-							product.Attributes.Add({ L"NoNotify" });
-
-							product.InstanceID = Instances.GeneratePIID(product.ProductID);
-
-							Events.saveData->GiveOnlineProductNoNotify(Events.saveData->GiveOnlineProductData(product, L""));
+							product.ProductID = 3036;
+							product.Attributes.push_back({ L"TitleId", FString(const_cast<wchar_t*>(id.c_str())) });
+							product.InstanceID = Instances.GeneratePIID(3036);
+							Events.saveData->GiveOnlineProductDataNoNotify(product);
+						} else {
+							if (index >= Events.ProductsForImGui.size()) break;
+							const auto& item = Events.ProductsForImGui[index];
+							FOnlineProductData product{};
+							product.AddedTimestamp = Instances.GetTimestampLong();
+							product.ProductID = item.ID;
+							product.SeriesID = item.Series;
+							product.Attributes.push_back({ L"NoNotify" });
+							std::wstring paintValue = std::to_wstring(paint);
+							if (currentJob == 2 && item.Paintable)
+								product.Attributes.push_back({ L"Painted", FString(const_cast<wchar_t*>(paintValue.c_str())) });
+							product.InstanceID = Instances.GeneratePIID(item.ID);
+							Events.saveData->GiveOnlineProductDataNoNotify(product);
+							if (currentJob != 2 || !item.Paintable || ++paint >= 19) { ++index; paint = 0; }
 						}
+						++spawned;
+						++Events.bulkDone;
 					}
+					if (Events.bulkDone >= Events.bulkTotal) {
+						Events.bulkResult = 1;
+						currentJob = 0;
+						Events.bulkSpawn = 0;
+					} else if (!Events.saveData) {
+						Events.bulkResult = 3;
+						currentJob = 0;
+						Events.bulkSpawn = 0;
+					}
+					nextBatch = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
 				}
 			}
 			if (Events.alphaset == true) {
@@ -992,19 +1024,19 @@ namespace Hooks
 								Events.paintId = i;
 								if (Events.itemId != 0) {
 									TArray<FOnlineProductAttribute> Attributes;
-									Attributes.Add(FOnlineProductAttribute{ L"Painted", Instances.to_fstring(std::to_string(Events.paintId)) });
+									Attributes.push_back(FOnlineProductAttribute{ L"Painted", Instances.to_fstring(std::to_string(Events.paintId)) });
 									if (Events.qualityId != 0) {
 										UProductAttribute_Quality_TA* QualityAttribute = Instances.CreateInstance<UProductAttribute_Quality_TA>();
 
-										QualityAttribute->Quality = Events.qualityId;
+										QualityAttribute->Quality = static_cast<EProductQuality>(Events.qualityId);
 										FOnlineProductAttribute quality;
 										quality = QualityAttribute->InstanceOnlineProductAttribute();
-										Attributes.Add(quality);
+										Attributes.push_back(quality);
 									}
 									if (Events.certId != 0)
-										Attributes.Add(FOnlineProductAttribute{ L"Certified", Instances.to_fstring(std::to_string(Events.certId)) });
+										Attributes.push_back(FOnlineProductAttribute{ L"Certified", Instances.to_fstring(std::to_string(Events.certId)) });
 									if (Events.notifyspawn == false)
-										Attributes.Add({L"NoNotify"});
+										Attributes.push_back({L"NoNotify"});
 
 									Instances.SpawnProduct(Events.itemId, Attributes);
 								}
@@ -1014,19 +1046,19 @@ namespace Hooks
 							if (Events.itemId != 0) {
 								TArray<FOnlineProductAttribute> Attributes;
 								if (Events.paintId != 0)
-									Attributes.Add(FOnlineProductAttribute{ L"Painted", Instances.to_fstring(std::to_string(Events.paintId)) });
+									Attributes.push_back(FOnlineProductAttribute{ L"Painted", Instances.to_fstring(std::to_string(Events.paintId)) });
 								if (Events.qualityId != 0) {
 									UProductAttribute_Quality_TA* QualityAttribute = Instances.CreateInstance<UProductAttribute_Quality_TA>();
 
-									QualityAttribute->Quality = Events.qualityId;
+									QualityAttribute->Quality = static_cast<EProductQuality>(Events.qualityId);
 									FOnlineProductAttribute quality;
 									quality = QualityAttribute->InstanceOnlineProductAttribute();
-									Attributes.Add(quality);
+									Attributes.push_back(quality);
 								}
 								if (Events.certId != 0)
-									Attributes.Add(FOnlineProductAttribute{ L"Certified", Instances.to_fstring(std::to_string(Events.certId)) });
+									Attributes.push_back(FOnlineProductAttribute{ L"Certified", Instances.to_fstring(std::to_string(Events.certId)) });
 								if (Events.notifyspawn == false)
-									Attributes.Add({ L"NoNotify" });
+									Attributes.push_back({ L"NoNotify" });
 
 								Instances.SpawnProduct(Events.itemId, Attributes);
 							}
@@ -1228,87 +1260,28 @@ namespace Hooks
 			}
 			if (Events.dumptitles) {
 				Events.dumptitles = false;
-				UPlayerTitleConfig_X* titleConfig = Instances.GetInstanceOf<UPlayerTitleConfig_X>();
-				if (titleConfig) {
-					int totalTitles = 0;
-					int autotour = 0;
-					std::ofstream ss("Voltage\\titles.json");
-
-					std::stringstream readFromFile;
-					readFromFile << titleConfig->ToJson().ToString();
-
-					nlohmann::json j;
-					readFromFile >> j;
-
-					std::stringstream readfromcum;
-					readfromcum << "\n" << std::setw(4) << j;
-					ss << readfromcum.str();
-
-					ss << std::endl;
-
-					ss.close();
-
-					Console.Write("Successfully Dumped " + std::to_string(titleConfig->Titles.Num()) + " titles to \"titles.json\" Located in rocketleague/Binaries/Win64/Voltage!");
+				auto titles = nlohmann::json::array();
+				for (const auto& title : Events.TitlesForImGui) {
+					titles.push_back({{"Id", title.titleid}, {"Text", title.titletext},
+						{"Color", {{"R", title.titlecolor.R}, {"G", title.titlecolor.G}, {"B", title.titlecolor.B}, {"A", title.titlecolor.A}}},
+						{"GlowColor", {{"R", title.titleglow.R}, {"G", title.titleglow.G}, {"B", title.titleglow.B}, {"A", title.titleglow.A}}}});
 				}
+				if (!titles.empty()) ExportVoltageCatalog("Voltage/titles.json", "Titles", titles);
+				else Console.Warning("The title catalog is unavailable.");
 			}
-			if (Events.dumpitems == true) {
-				if (Events.ProductDatabase)
-				{
-					int totalProducts = 0;
-					std::ofstream ss("Voltage\\items.json");
-
-					ss << "{ " << std::quoted("Items") << ":" << " " << "[" << "\n";
-
-					for (UProduct_TA* Product : Events.ProductDatabase->Products_Pristine)
-					{
-						if (!Product)
-							continue;
-
-						int slotindex = Product->Slot->SlotIndex;
-						std::string ProductLabel = Product->LongLabel.ToString();
-
-						int ProductID = Product->GetID();
-						int QualityID = Product->Quality;
-						std::string SlotLabel = Product->Slot->Label.ToString();
-
-						FOnlineProductAttribute quality;
-						Events.QualityAttribute->Quality = QualityID;
-						quality = Events.QualityAttribute->InstanceOnlineProductAttribute();
-
-
-						ss << "{" << "\n";
-						if (ProductID == 0)
-						{
-							ss << std::quoted("ID") << " " << ":" << " " << std::quoted("Hidden") << "," << "\n";
-						}
-						else {
-							ss << std::quoted("ID") << " " << ":" << " " << std::quoted(std::to_string(ProductID)) << "," << "\n";
-						}
-						ss << std::quoted("Slot") << " " << ":" << " " << std::quoted(SlotLabel) << "," << "\n";
-						ss << std::quoted("Product") << " " << ":" << " " << std::quoted(ProductLabel) << "," << "\n";
-						ss << std::quoted("Quality") << " " << ":" << " " << std::quoted(quality.Value.ToString()) << "\n";
-						ss << "}";
-						if (totalProducts != Events.ProductDatabase->Products_Pristine.Num())
-							ss << ",";
-							
-						ss << "\n";
-
-						totalProducts++;
-					}
-
-					ss << "]}";
-
-					ss << std::endl;
-
-					ss.close();
-
-					Console.Success("Successfully Dumped all products to \"items.json\" Located in your RocketLeague Folder/Binaries/Win64/Voltage!");
-				}
-				else
-				{
-					Console.Warning("Error: Could not find \"UProductDatabase_TA\", please contact Crunchy if he doesn't already know!");
-				}
+			if (Events.dumpitems) {
 				Events.dumpitems = false;
+				if (Events.ProductDatabase) {
+					auto items = nlohmann::json::array();
+					for (auto product : Events.ProductDatabase->Products_Pristine) {
+						if (!product) continue;
+						int id = product->GetID();
+						items.push_back({{"ID", id ? std::to_string(id) : "Hidden"},
+							{"Slot", product->Slot ? VoltageUtf8(product->Slot->Label) : "Other"},
+							{"Product", VoltageUtf8(product->LongLabel)}, {"Quality", std::to_string(static_cast<int>(product->Quality))}});
+					}
+					ExportVoltageCatalog("Voltage/items.json", "Items", items);
+				} else Console.Warning("The item catalog is unavailable.");
 			}
 			if (Events.setblackcar == true) {
 				Events.setblackcar == false;
@@ -1405,7 +1378,7 @@ namespace Hooks
 				Events.UIConfig = Instances.GetInstanceOf<UUIConfig_TA>();
 
 				if (Events.UIConfig) {
-					Events.mainmenubackground = Events.UIConfig->MainMenuBG;
+					Events.mainmenubackground = static_cast<int>(Events.UIConfig->MainMenuBG);
 				}
 			}
 
@@ -1415,8 +1388,8 @@ namespace Hooks
 				if (!Events.UIConfig)
 					Events.UIConfig = Instances.GetInstanceOf<UUIConfig_TA>();
 				if (Events.UIConfig) {
-					int previousBG = Events.UIConfig->MainMenuBG;
-					Events.UIConfig->MainMenuBG = Events.mainmenubackground;
+					auto previousBG = Events.UIConfig->MainMenuBG;
+					Events.UIConfig->MainMenuBG = static_cast<EMainMenuBackground>(Events.mainmenubackground);
 					Events.UIConfig->Apply();
 					Events.UIConfig->__MainMenuBG__ChangeNotifyFunc();
 
@@ -1464,18 +1437,21 @@ namespace Hooks
 
 				if (playerAuth)
 				{
-					playerAuth->ReLogin();
+					playerAuth->ReLogin(false);
 					//playerAuth->SendLoginRPC();
 				}
 			}
 
-			if (Events.PlaylistsForRankEditing.empty()) {
-				UOnlineGamePlaylists_TA* playlist = Instances.GetInstanceOf<UOnlineGamePlaylists_TA>();
-				if (playlist) {
-					for (UGameSettingPlaylist_X* playlist : playlist->DownloadedPlaylists) {
-						if (playlist->Title.ToString() != "null");
-						Events.PlaylistsForRankEditing.push_back(playlist->Title.ToString() + " (" + (playlist->bRanked == 0 ? "Casual" : "Comp") + ")");
+			{
+				std::lock_guard lock(Events.rankPlaylistsMutex);
+				if (Events.PlaylistsForRankEditing.empty()) {
+				auto playlists = Instances.GetInstanceOf<UOnlineGamePlaylists_TA>();
+				if (playlists && !playlists->DownloadedPlaylists.empty()) {
+					for (auto playlist : playlists->DownloadedPlaylists) {
+						if (!playlist || playlist->Title.empty()) continue;
+						Events.PlaylistsForRankEditing.push_back(playlist->Title.ToString() + " (" + (playlist->bRanked ? "Comp" : "Casual") + ")");
 					}
+				}
 				}
 			}
 			if (Events.needToGoMenu) {
@@ -1540,7 +1516,7 @@ namespace Hooks
 				if (Events.voltageicon)
 					Console.Write("[Custom Textures Module] Initialized!");
 			}
-			if (Events.slotlists.empty()) {
+			if (Events.ProductDatabase && Events.slotlists.empty()) {
 				std::vector<UProductSlot_TA*> slots = Instances.GetAllInstancesOf<UProductSlot_TA>();
 				for (UProductSlot_TA* prodSlot : slots) {
 					if (!prodSlot) continue;
@@ -1553,9 +1529,9 @@ namespace Hooks
 							SRequiredProductData requiredProduct;
 							if (product->RequiredProduct)
 							{
-								requiredProduct = { product->RequiredProduct->GetID(), product->RequiredProduct->Quality, 0, 0, product->RequiredProduct->IsPaintable(), std::vector<SProductAttribute>{}, product->RequiredProduct->Label.ToString(), product->RequiredProduct->Slot->Label.ToString(), product->RequiredProduct->GetHashID() };
+								requiredProduct = { product->RequiredProduct->GetID(), static_cast<int>(product->RequiredProduct->Quality), 0, 0, product->RequiredProduct->IsPaintable(), std::vector<SProductAttribute>{}, product->RequiredProduct->Label.ToString(), product->RequiredProduct->Slot ? product->RequiredProduct->Slot->Label.ToString() : "Other", product->RequiredProduct->GetHashID() };
 							}
-							slotProducts.push_back({ product->GetID(), product->Quality, 0, 0, product->IsPaintable(), std::vector<SProductAttribute>{}, product->Label.ToString(), product->Slot->Label.ToString(), requiredProduct, product->GetHashID() });
+							slotProducts.push_back({ product->GetID(), static_cast<int>(product->Quality), 0, 0, product->IsPaintable(), std::vector<SProductAttribute>{}, product->Label.ToString(), product->Slot->Label.ToString(), requiredProduct, product->GetHashID() });
 						}
 					}
 					Events.slotlists.push_back({ prodSlot->Label.ToString(), slotProducts });
@@ -1569,7 +1545,7 @@ namespace Hooks
 					{
 						TArray<FOnlineProductAttribute> attributes;
 						for (auto Attribute : productData.Attributes) {
-							attributes.Add({ Instances.to_fname(Attribute.Key), Instances.to_fstring(Attribute.Value) });
+							attributes.push_back({ Instances.to_fname(Attribute.Key), Instances.to_fstring(Attribute.Value) });
 						}
 
 						Instances.SpawnProduct(productData.ID, attributes, productData.Series, productData.TradeHold, false);
@@ -1679,7 +1655,7 @@ namespace Hooks
 							for (std::string& bancitation : Events.banCitations) {
 								FString citation = Instances.to_fstring(bancitation);
 
-								BanCitations.Add(citation);
+								BanCitations.push_back(citation);
 							}
 
 							FASColorTransform ColorTransform;
@@ -1820,18 +1796,7 @@ namespace Hooks
 			{
 				if (handleKeyPress->Key == L"F8")
 				{	
-					if (Events.PaintDatabase) {
-						UProductPaint_TA* newPaint = Instances.CreateInstance<UProductPaint_TA>();
-
-						newPaint->Label = L"Meower";
-						newPaint->Colors->G = 255;
-						newPaint->Colors->B = 100;
-						newPaint->FinishType = 0;
-
-						GObjects->Add(newPaint);
-
-						Events.PaintDatabase->Paints.Add(newPaint);
-					}
+					Console.Notify("The legacy F8 paint debug action is unavailable.");
 					/*for (auto bytes : decryptor.CrcBytes) {
 						UCRC_X* crc = Instances.CreateInstance<UCRC_X>();
 
@@ -2150,11 +2115,7 @@ void EventsComponent::AttachProcessInternalDetour(const ProcessInternalType& det
 	}
 }
 
-void EventsComponent::HookProcessInternal(class UFunction* Function)
-{
-	ProcessInternalToBeHooked = false;
-	AttachProcessInternalDetour(reinterpret_cast<ProcessInternalType>(Function->Func.Dummy));
-}
+
 
 void EventsComponent::ProcessInternalDetour(class UObject* caller, struct FFrame& Stack, RESULT_DECL)
 {
@@ -2229,7 +2190,6 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 {
 	try
 	{
-		if (Events.ProcessInternalToBeHooked) HookProcessInternal(function);
 		if (ProcessEvent && function)
 		{		
 			if (caller->IsA(UMetricsGroup_X::StaticClass()))
@@ -2254,7 +2214,7 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 
 				if (request)
 				{			
-					if (request->RequestState == (uint8_t)EWebRequestState::WebRequestState_PendingSend)
+					if (request->RequestState == EWebRequestState::WebRequestState_PendingSend)
 					{
 						if (request->HTTPRequest)
 						{
@@ -2272,8 +2232,6 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 							if (str1 == "")
 								str1 = "{}";
 
-							Events.psynettrafficbodies.push_back(str1);
-							Events.psynettrafficlogs.push_back("Web Request: " + Instances.quote(request->URL.ToString()));
 
 							std::string headers1;
 
@@ -2282,14 +2240,13 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 								headers1 = headers1 + header.ToString() + "\n";
 							}
 
-							Events.psynettrafficheaders.push_back(headers1);
+							Events.AddTraffic("Web Request: " + Instances.quote(request->URL.ToString()), headers1, str1);
 
 							Console.WriteLog("Web Request: " + Instances.quote(request->URL.ToString()) + ": " + str1);
 
-							Events.totalrequests++;
 						}
 					}
-					else if (request->RequestState == (uint8_t)EWebRequestState::WebRequestState_Success)
+					else if (request->RequestState == EWebRequestState::WebRequestState_Success)
 					{
 						if (request->HttpResponse)
 						{
@@ -2307,8 +2264,6 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 							if (str == "")
 								str = "{}";
 
-							Events.psynettrafficbodies.push_back(str);
-							Events.psynettrafficlogs.push_back("Web Response: " + Instances.quote(request->URL.ToString()));
 
 							std::string headers;
 
@@ -2317,11 +2272,10 @@ void EventsComponent::ProcessEventDetour(class UObject* caller, class UFunction*
 								headers = headers + header.ToString() + "\n";
 							}
 
-							Events.psynettrafficheaders.push_back(headers);
+							Events.AddTraffic("Web Response: " + Instances.quote(request->URL.ToString()), headers, str);
 
 							Console.WriteLog("Web Response: " + Instances.quote(request->URL.ToString()) + ": " + str);
 
-							Events.totalrequests++;
 						}
 					}
 				}
@@ -2453,7 +2407,7 @@ void EventsComponent::HookEventPre(const std::string& functionName, std::functio
 
 void EventsComponent::HookEventPre(uint32_t functionIndex, std::function<void(PreEvent&)> preHook)
 {
-	UObject* foundFunction = UObject::GObjObjects()->At(functionIndex);
+	UObject* foundFunction = UObject::GObjObjects()->at(functionIndex);
 
 	if (foundFunction && foundFunction->IsA(UFunction::StaticClass()))
 	{
@@ -2488,7 +2442,7 @@ void EventsComponent::HookEventPost(const std::string& functionName, std::functi
 
 void EventsComponent::HookEventPost(uint32_t functionIndex, std::function<void(const PostEvent&)> postHook)
 {
-	UObject* foundFunction = UObject::GObjObjects()->At(functionIndex);
+	UObject* foundFunction = UObject::GObjObjects()->at(functionIndex);
 
 	if (foundFunction && foundFunction->IsA(UFunction::StaticClass()))
 	{
@@ -2530,6 +2484,37 @@ void EventsComponent::UnhookEvent(const std::string& function)
 	}
 }
 
+void EventsComponent::AddTraffic(std::string title, std::string headers, std::string body)
+{
+	std::lock_guard lock(trafficMutex);
+	traffic.push_back({std::move(title), std::move(headers), std::move(body)});
+	if (traffic.size() > 128) traffic.pop_front();
+}
+
+std::deque<EventsComponent::TrafficEntry> EventsComponent::TrafficSnapshot()
+{
+	std::lock_guard lock(trafficMutex);
+	return traffic;
+}
+
+void EventsComponent::RememberPsyNetRequest(const std::string& id, const std::string& service)
+{
+	if (id.empty() || service.empty()) return;
+	std::lock_guard lock(trafficMutex);
+	if (psyNetMessages.size() >= 512) psyNetMessages.erase(psyNetMessages.begin());
+	psyNetMessages.insert_or_assign(id, service);
+}
+
+std::string EventsComponent::TakePsyNetService(const std::string& id)
+{
+	std::lock_guard lock(trafficMutex);
+	auto entry = psyNetMessages.find(id);
+	if (entry == psyNetMessages.end()) return {};
+	auto service = std::move(entry->second);
+	psyNetMessages.erase(entry);
+	return service;
+}
+
 void EventsComponent::Initialize()
 {
 	ProductDatabase = Instances.GetInstanceOf<UProductDatabase_TA>();
@@ -2567,7 +2552,6 @@ void EventsComponent::Initialize()
 	//catch (std::bad_alloc& b) { Console.Error(b.what()); }
 	//catch (std::length_error& e) { Console.Error(e.what()); }
 	//catch (std::exception& e) { Console.Error(e.what()); }
-	//catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
 	//catch (std::bad_exception& e) { Console.Error(e.what()); }
 
 
@@ -2717,7 +2701,7 @@ void EventsComponent::Initialize()
 							continue;
 
 						auto cachedproduct = Instances.GetProductData(32);
-						for (int i = 0; i < callerPRI->ClientLoadouts.Loadouts[0].Products.Num(); i++)
+						for (int i = 0; i < callerPRI->ClientLoadouts.Loadouts[0].Products.size(); i++)
 						{
 							auto product = Instances.GetProductData(callerpri->ClientLoadouts.Loadouts[0].Products[i]);
 							bool sameSlot = cachedproduct.Slot == product.Slot;
@@ -2728,7 +2712,7 @@ void EventsComponent::Initialize()
 							}
 						}
 
-						for (int i = 0; i < callerPRI->ClientLoadouts.Loadouts[1].Products.Num(); i++)
+						for (int i = 0; i < callerPRI->ClientLoadouts.Loadouts[1].Products.size(); i++)
 						{
 							auto product = Instances.GetProductData(callerPRI->ClientLoadouts.Loadouts[1].Products[i]);
 							bool sameSlot = cachedproduct.Slot == product.Slot;
@@ -2797,7 +2781,7 @@ void EventsComponent::Initialize()
 
 			if (soccarEvent)
 			{
-				if (soccarEvent->Teams.Num() == 0)
+				if (soccarEvent->Teams.size() == 0)
 					return;
 
 				if (&soccarEvent->Teams == nullptr)
@@ -2811,31 +2795,31 @@ void EventsComponent::Initialize()
 
 				if (Events.defaultorangeteamcolors == true) {
 					TArray<FLinearColor> colorList;
-					colorList.Add(orangeteam->ColorToLinearColor(FColor{ 24,115,255 }));
+					colorList.push_back(orangeteam->ColorToLinearColor(FColor{ 24,115,255 }));
 					orangeteam->UpdateGameShaderParamColors(1, colorList);
 				}
 
 				if (Events.defaultblueteamcolors == true) {
 					TArray<FLinearColor> colorList;
-					colorList.Add(blueteam->ColorToLinearColor(FColor{ 193,100,24 }));
+					colorList.push_back(blueteam->ColorToLinearColor(FColor{ 193,100,24 }));
 					blueteam->UpdateGameShaderParamColors(0, colorList);
 				}
 
 				if (Events.custombluecolors == true) {
 					TArray<FLinearColor> colorList;
-					colorList.Add(FLinearColor{ Events.blueteamcolor[0], Events.blueteamcolor[1], Events.blueteamcolor[2] });
+					colorList.push_back(FLinearColor{ Events.blueteamcolor[0], Events.blueteamcolor[1], Events.blueteamcolor[2] });
 					blueteam->UpdateGameShaderParamColors(0, colorList);
 				}
 
 				if (Events.customorangecolors == true) {
 					TArray<FLinearColor> colorList;
-					colorList.Add(FLinearColor{ Events.orangeteamcolor[0], Events.orangeteamcolor[1], Events.orangeteamcolor[2] });
+					colorList.push_back(FLinearColor{ Events.orangeteamcolor[0], Events.orangeteamcolor[1], Events.orangeteamcolor[2] });
 					orangeteam->UpdateGameShaderParamColors(1, colorList);
 				}
 
 				if (Events.rgbteamcolors == true) {
 					TArray<FLinearColor> colorList;
-					colorList.Add(FRainbowColor::GetLinear().UnrealColor());
+					colorList.push_back(FRainbowColor::GetLinear().UnrealColor());
 					blueteam->UpdateGameShaderParamColors(0, colorList);
 					orangeteam->UpdateGameShaderParamColors(1, colorList);
 				}
@@ -3032,7 +3016,7 @@ void EventsComponent::Initialize()
 			if (RequestMessageParams)
 			{
 				//Console.Write("Meow");
-				if (RequestMessageParams->Message->Headers) {
+				if (RequestMessageParams->Message && RequestMessageParams->Message->Headers) {
 					//Console.Write("2Meow");
 					UPsyNetMessage_X* RequestMessage = RequestMessageParams->Message;
 
@@ -3040,25 +3024,22 @@ void EventsComponent::Initialize()
 					TMap<FString, FString> requestMap = RequestMessage->Headers->Map;
 
 					json bodyjson;
-					std::string psyservice;
+					std::string psyservice, headers;
 					try {
-						psyservice = requestMap[L"PsyService"].ToString();
+						psyservice = RequestMessage->Headers->Get(L"PsyService").ToString();
 
-						if (psyservice.find("DSR"))
+						if (psyservice.find("DSR") != std::string::npos)
 							bodyjson = json::parse(RequestMessage->GetBodyText().ToString());
 
-						std::string headers;
-						for (int i = 0; i < requestMap.Num(); i++)
-							headers = headers + requestMap.At(i).Key.ToString() + ": " + requestMap.At(i).Value.ToString() + "\n";
+						for (int i = 0; i < requestMap.size(); i++)
+							headers = headers + requestMap.at_index(i).Key.ToString() + ": " + requestMap.at_index(i).Value.ToString() + "\n";
 
-						Events.psynettrafficheaders.push_back(headers);
 					}
 
 					catch (json::exception& e) { Console.Error(e.what()); }
 					catch (std::bad_alloc& b) { Console.Error(b.what()); }
 					catch (std::length_error& e) { Console.Error(e.what()); }
 					catch (std::exception& e) { Console.Error(e.what()); }
-					catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
 					catch (std::bad_exception& e) { Console.Error(e.what()); }
 
 
@@ -3165,7 +3146,6 @@ void EventsComponent::Initialize()
 							catch (std::bad_alloc& b) { Console.Error(b.what()); }
 							catch (std::length_error& e) { Console.Error(e.what()); }
 							catch (std::exception& e) { Console.Error(e.what()); }
-							catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
 							catch (std::bad_exception& e) { Console.Error(e.what()); }
 
 
@@ -3417,11 +3397,10 @@ void EventsComponent::Initialize()
 
 					std::string trafflog = "Request: " + Instances.quote(psyservice);
 
-					Events.psynettrafficlogs.push_back(trafflog);
-					Console.WriteLog("Outgoing Request: " + Instances.quote(psyservice) + " " + RequestMessage->GetBodyText().ToString());
-					Events.psynettrafficbodies.push_back(RequestMessage->GetBodyText().ToString());
+					auto body = RequestMessage->GetBodyText().ToString();
+					Events.AddTraffic(trafflog, headers, body);
+					Console.WriteLog("Outgoing Request: " + Instances.quote(psyservice) + " " + body);
 
-					Events.totalrequests = Events.psynettrafficlogs.size();
 				}
 			}
 	});
@@ -3436,25 +3415,8 @@ void EventsComponent::Initialize()
 					if (RequestMessage->Headers)
 					{
 						Events.CurrentRequest = RequestMessageParams;
-						TMap<FString, FString> requestMap = RequestMessage->Headers->Map;
-
-						std::string psyservice = RequestMessage->Headers->Get(L"PsyRequestID").ToString();
-						std::string requestid = RequestMessage->Headers->Get(L"PsyService").ToString();
-						std::string headers = "None Found";
-
-						for (int i = 0; i < requestMap.Num(); i++) 
-						{
-							Instances.ReplaceString(headers, "None Found", "");
-
-							if (requestMap.At(i).Key.IsValid() && requestMap.At(i).Value.IsValid())
-								headers = headers + requestMap.At(i).Key.ToString() + ": " + requestMap.At(i).Value.ToString() + "\n";
-						}
-
-						if (headers != "None Found") 
-						{
-							Events.psynettrafficheaders.push_back(headers);
-							Events.PsyNetMessages.emplace(psyservice, requestid);
-						}
+						Events.RememberPsyNetRequest(RequestMessage->Headers->Get(L"PsyRequestID").ToString(),
+							RequestMessage->Headers->Get(L"PsyService").ToString());
 					}
 				}
 			}
@@ -3478,25 +3440,23 @@ void EventsComponent::Initialize()
 					std::string psytime = ""/*"0"*/;
 
 					try {
-						for (int i = 0; i < requestResponseMap.Num(); i++)
+						for (int i = 0; i < requestResponseMap.size(); i++)
 						{
-							if (requestResponseMap.At(i).Key.ToString() == "PsyTime")
+							if (requestResponseMap.at_index(i).Key.ToString() == "PsyTime")
 							{
-								psytime = requestResponseMap.At(i).Value.ToString();
+								psytime = requestResponseMap.at_index(i).Value.ToString();
 							}
 
-							else if (requestResponseMap.At(i).Key.ToString() == "PsyResponseID")
+							else if (requestResponseMap.at_index(i).Key.ToString() == "PsyResponseID")
 							{
-								responseid = requestResponseMap.At(i).Value.ToString();
-								psyservice = Events.PsyNetMessages.find(responseid)->second;
-
-								if (Events.PsyNetMessages.find(responseid)._Ptr)
-									Events.PsyNetMessages.erase(responseid);
+								responseid = requestResponseMap.at_index(i).Value.ToString();
+								auto service = Events.TakePsyNetService(responseid);
+								if (!service.empty()) psyservice = std::move(service);
 							}
 
-							else if (requestResponseMap.At(i).Key.ToString() == "PsyService")
+							else if (requestResponseMap.at_index(i).Key.ToString() == "PsyService")
 							{
-								psyservice = "SERVICE" + requestResponseMap[L"PsyService"].ToString() + " v" + requestResponseMap[L"PsyServiceVersion"].ToString();
+								psyservice = "SERVICE" + requestResponseMap.at_index(i).Value.ToString() + " v" + responseRequestMessage->Message->Headers->Get(L"PsyServiceVersion").ToString();
 							}
 						}
 					}
@@ -3505,7 +3465,6 @@ void EventsComponent::Initialize()
 					catch (std::bad_alloc& b) { Console.Error(b.what()); }
 					catch (std::length_error& e) { Console.Error(e.what()); }
 					catch (std::exception& e) { Console.Error(e.what()); }
-					catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
 					catch (std::bad_exception& e) { Console.Error(e.what()); }
 
 
@@ -3812,7 +3771,7 @@ void EventsComponent::Initialize()
 							instanceID = Instances.GeneratePIIDstr(1332);
 
 							// Build newbody string using string concatenation
-							newbody = "{\"Result\":{\"Drops\":[{\"ProductID\":\"" + productID + "\",\"InstanceID\":\"" + instanceID + "\",\"Attributes\":[{\"Key\":\"Painted\",\"Value\":\"14\"},{\"Key\":\"RentalLength\",\"Value\":\"69420\"},{\"Key\":\"Quality\",\"Value\":\"BlackMarket\"},{\"Key\":\"Certified\",\"Value\":\"13\"}],\"SeriesID\":0,\"AddedTimestamp\":" + requestResponseMap[L"PsyTime"].ToString() + ",\"UpdatedTimestamp\":" + requestResponseMap[L"PsyTime"].ToString() + "}]}}";
+							newbody = "{\"Result\":{\"Drops\":[{\"ProductID\":\"" + productID + "\",\"InstanceID\":\"" + instanceID + "\",\"Attributes\":[{\"Key\":\"Painted\",\"Value\":\"14\"},{\"Key\":\"RentalLength\",\"Value\":\"69420\"},{\"Key\":\"Quality\",\"Value\":\"BlackMarket\"},{\"Key\":\"Certified\",\"Value\":\"13\"}],\"SeriesID\":0,\"AddedTimestamp\":" + psytime + ",\"UpdatedTimestamp\":" + psytime + "}]}}";
 
 							// Set body text of response message to newbody string
 							responseRequestMessage->Message->SetBodyText(Instances.to_fstring(newbody));
@@ -3823,7 +3782,7 @@ void EventsComponent::Initialize()
 							instanceID = Instances.GeneratePIIDstr(32);
 
 							// Build newbody string using string concatenation
-							newbody = "{\"Result\":{\"Drops\":[{\"ProductID\":\"" + productID + "\",\"InstanceID\":\"" + instanceID + "\",\"Attributes\":[],\"SeriesID\":0,\"AddedTimestamp\":" + requestResponseMap[L"PsyTime"].ToString() + ",\"UpdatedTimestamp\":" + requestResponseMap[L"PsyTime"].ToString() + "}]}}";
+							newbody = "{\"Result\":{\"Drops\":[{\"ProductID\":\"" + productID + "\",\"InstanceID\":\"" + instanceID + "\",\"Attributes\":[],\"SeriesID\":0,\"AddedTimestamp\":" + psytime + ",\"UpdatedTimestamp\":" + psytime + "}]}}";
 
 							// Set body text of response message to newbody string
 							responseRequestMessage->Message->SetBodyText(Instances.to_fstring(newbody));
@@ -4107,13 +4066,13 @@ void EventsComponent::Initialize()
 										if (previewactor) {
 											UPremiumGaragePreviewSet_TA* premGarage = Instances.GetInstanceOf<UPremiumGaragePreviewSet_TA>();
 											if (premGarage) {
-												premGarage->CarPreviewActors.Clear();
+												premGarage->CarPreviewActors.clear();
 												ACamera_X* camera = Instances.GetInstanceOf<ACamera_X>();
 
 												if (camera) {
 													FVector oldlocation = camera->Location;
 
-													//previewactor->SetTurnTableActor(premGarage->GetTurntable(), previewactor->Rotation);
+													//previewactor->SetTurntableActor(premGarage->GetTurntable(), previewactor->Rotation);
 													FVector location = previewactor->Location;
 													//location.Z = location.Z + 50;
 
@@ -4234,7 +4193,6 @@ void EventsComponent::Initialize()
 						catch (std::bad_alloc& b) { Console.Error(b.what()); }
 						catch (std::length_error& e) { Console.Error(e.what()); }
 						catch (std::exception& e) { Console.Error(e.what()); }
-						catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
 						catch (std::bad_exception& e) { Console.Error(e.what()); }
 
 
@@ -4281,7 +4239,7 @@ void EventsComponent::Initialize()
 
 										Credits.Amount = Currency["Amount"].get<int>();
 
-										CorrectCurrencies.Add(Credits);
+										CorrectCurrencies.push_back(Credits);
 									}
 
 									wallet->UpdateWalletCurrencies(CorrectCurrencies);
@@ -4544,14 +4502,12 @@ void EventsComponent::Initialize()
 						responseRequestMessage->Message->Headers->Set(L"PsySig", Instances.to_fstring(NewPsySig));
 					}
 
-					Events.psynettrafficbodies.push_back(finalbodytext);
-					Events.psynettrafficlogs.push_back("Response: " + Instances.quote(psyservice));
 
 					std::string headers;
-					for (int i = 0; i < requestResponseMap.Num(); i++) 
-						headers = headers + requestResponseMap.At(i).Key.ToString() + ": " + requestResponseMap.At(i).Value.ToString() + "\n";
+					for (int i = 0; i < requestResponseMap.size(); i++)
+						headers = headers + requestResponseMap.at_index(i).Key.ToString() + ": " + requestResponseMap.at_index(i).Value.ToString() + "\n";
 
-					Events.psynettrafficheaders.push_back(headers);
+					Events.AddTraffic("Response: " + Instances.quote(psyservice), headers, finalbodytext);
 
 					if (psyservice.find("SERVICE") != std::string::npos) {
 						Instances.ReplaceString(psyservice, "SERVICE", "");
@@ -4561,7 +4517,6 @@ void EventsComponent::Initialize()
 						Console.WriteLog("Request Response: " + Instances.quote(psyservice) + ": " + finalbodytext);
 					}
 
-					Events.totalrequests = Events.psynettrafficlogs.size();
 				}
 			}
 	});
@@ -4684,7 +4639,7 @@ void EventsComponent::Initialize()
 		try {
 			Events.blogConfig = Instances.GetInstanceOf<UBlogConfig_X>();
 			if (Events.blogConfig) {
-				Events.blogConfig->Entries.Clear();
+				Events.blogConfig->Entries.clear();
 				Events.blogConfig->MotD = Instances.to_fstring(Events.MOTD);
 				Events.blogConfig->ModifyObjects(Events.blogConfig->StaticClass(), FScriptDelegate{}, FScriptDelegate{});
 			}
@@ -4693,7 +4648,6 @@ void EventsComponent::Initialize()
 		catch (std::bad_alloc& b) {}
 		catch (std::length_error& e) {}
 		catch (std::exception& e) {}
-		catch (SE_Exception& e) {}
 		catch (std::bad_exception& e) {}
 
 		if (!Events.eventrecorder)
@@ -4830,8 +4784,8 @@ void EventsComponent::Initialize()
 					if (previewactor) {
 						UPremiumGaragePreviewSet_TA* premGarage = Instances.GetInstanceOf<UPremiumGaragePreviewSet_TA>();
 						if (premGarage) {
-							premGarage->CarPreviewActors.Clear();
-							previewactor->SetTurnTableActor(premGarage->GetTurntable(), previewactor->Rotation);
+							premGarage->CarPreviewActors.clear();
+							previewactor->SetTurntableActor(premGarage->GetTurntable(), previewactor->Rotation);
 							FVector location = previewactor->Location;
 							location.Z = location.Z + 50;
 
@@ -4866,7 +4820,7 @@ void EventsComponent::Initialize()
 					if (Events.previewactor) {
 						UPremiumGaragePreviewSet_TA* premGarage = Instances.GetInstanceOf<UPremiumGaragePreviewSet_TA>();
 						if (premGarage) {
-							premGarage->CarPreviewActors.Clear();
+							premGarage->CarPreviewActors.clear();
 
 							ATurnTableActor_TA* turntable = premGarage->GetTurntable();
 
@@ -4875,7 +4829,7 @@ void EventsComponent::Initialize()
 							//location.X = location.X - 70 * 9;
 							turntable->SetLocation(location);
 
-							Events.previewactor->SetTurnTableActor(turntable, Events.previewactor->Rotation);
+							Events.previewactor->SetTurntableActor(turntable, Events.previewactor->Rotation);
 
 							location.Z = location.Z + 6;
 
@@ -4899,7 +4853,7 @@ void EventsComponent::Initialize()
 	try {
 		Events.blogConfig = Instances.GetInstanceOf<UBlogConfig_X>();
 		if (Events.blogConfig) {
-			Events.blogConfig->Entries.Clear();
+			Events.blogConfig->Entries.clear();
 			Events.blogConfig->MotD = Instances.to_fstring(Events.MOTD);
 			Events.blogConfig->ModifyObjects(Events.blogConfig->StaticClass(), FScriptDelegate{}, FScriptDelegate{});
 		}
@@ -4908,7 +4862,6 @@ void EventsComponent::Initialize()
 	catch (std::bad_alloc& b) {}
 	catch (std::length_error& e) {}
 	catch (std::exception& e) {}
-	catch (SE_Exception& e) {}
 	catch (std::bad_exception& e) {}
 
 	if (Events.adblocker) {

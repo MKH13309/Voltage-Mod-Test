@@ -71,7 +71,7 @@
 #pragma comment(lib,"ws2_32.lib")
 //#pragma comment(lib,"dpp.lib")
 
-#include "UDP.hpp"
+#include "RLSDK/SdkHeaders.hpp"
 #include "ImGui/includes.h"
 #include "json/json/json.h"
 #include "ImGui/imgui/ImGuiExtension.h"
@@ -80,10 +80,5 @@
 #include "Detours/detours.h"
 #include "hmac_sha256.h"
 #include "base64.h"
-#include "RLSDK/se_exception.h"
 #include "Network.h"
 #include <stdexcept>
-#include <openssl/aes.h>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <openssl/sha.h>

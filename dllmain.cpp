@@ -24,6 +24,103 @@ bool dothingieonetime = true;
 json SetCategories;
 SInventoryItem CurrentInventoryItem = { 69420 };
 
+void DrawBulkSpawnStatus()
+{
+	int active = Events.bulkSpawn.load();
+	if (active) {
+		int done = Events.bulkDone.load();
+		int total = Events.bulkTotal.load();
+		ImGui::Text("Spawning: %d / %d (250 per batch)", done, total);
+		if (total > 0) ImGui::ProgressBar(static_cast<float>(done) / total, ImVec2(-1, 0));
+		if (ImGui::Button("Cancel spawning")) Events.bulkCancel = true;
+	} else {
+		int result = Events.bulkResult.load();
+		if (result == 1) ImGui::Text("Finished: %d spawned", Events.bulkDone.load());
+		if (result == 2) ImGui::Text("Cancelled after %d", Events.bulkDone.load());
+		if (result == 3) ImGui::TextWrapped("Inventory or catalog unavailable. Open the main menu and try again.");
+	}
+}
+
+void RequestBulkSpawn(int job)
+{
+	int idle = 0;
+	Events.bulkSpawn.compare_exchange_strong(idle, job);
+}
+
+void DrawTitleWorkshop()
+{
+	static char title[256] = {};
+	static char name[96] = {};
+	static bool initialized = false;
+	static bool presetsReadable = true;
+	static std::string message;
+	static json presets = json::object();
+	if (!initialized) {
+		strncpy_s(title, Events.titletext.c_str(), _TRUNCATE);
+		try {
+			std::ifstream input("Voltage\\title-presets.json");
+			if (input.good()) { input >> presets; if (!presets.is_object()) throw std::runtime_error("Invalid presets"); }
+		} catch (...) { presets = json::object(); presetsReadable = false; message = "Could not read presets; the file was left untouched."; }
+		initialized = true;
+	}
+	ImGui::Text("Custom Title Workshop");
+	ImGui::Checkbox("Enable custom title", &Events.setcustomtitle);
+	if (ImGui::InputText("Title text", title, sizeof(title))) Events.titletext = title;
+	ImGui::Checkbox("Rainbow", &Events.RGBTitle);
+	ImGui::ColorEdit3("Text color", Events.titlecolors);
+	ImGui::ColorEdit3("Glow color", Events.titleglowcolors);
+	ImVec4 textColor(Events.titlecolors[0], Events.titlecolors[1], Events.titlecolors[2], 1.0f);
+	if (Events.RGBTitle) ImGui::ColorConvertHSVtoRGB(fmodf(static_cast<float>(ImGui::GetTime()) * 0.15f, 1.0f), 1.0f, 1.0f, textColor.x, textColor.y, textColor.z);
+	ImGui::Text("Preview");
+	ImGui::BeginChild("TitlePreview", ImVec2(0, 58), true);
+	ImVec2 pos = ImGui::GetCursorScreenPos();
+	ImU32 glow = ImGui::ColorConvertFloat4ToU32(ImVec4(Events.titleglowcolors[0], Events.titleglowcolors[1], Events.titleglowcolors[2], 0.75f));
+	const char* text = title[0] ? title : "Your title";
+	ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x + 1, pos.y + 1), glow, text);
+	ImGui::TextColored(textColor, "%s", text);
+	ImGui::EndChild();
+	if (ImGui::Button("Apply / refresh banner")) { Events.setcustomtitle = true; Events.resettitle = true; }
+	ImGui::Separator();
+	ImGui::InputText("Preset name", name, sizeof(name));
+	if (ImGui::Button("Save preset")) {
+		if (!presetsReadable) message = "Fix or move the existing title-presets.json before saving.";
+		else if (!name[0]) message = "Enter a preset name first.";
+		else {
+			try {
+				auto updated = presets;
+				updated[name] = {{"text", title}, {"color", {Events.titlecolors[0], Events.titlecolors[1], Events.titlecolors[2]}},
+					{"glow", {Events.titleglowcolors[0], Events.titleglowcolors[1], Events.titleglowcolors[2]}}, {"rainbow", Events.RGBTitle}};
+				std::filesystem::create_directories("Voltage");
+				std::ofstream output("Voltage\\title-presets.json.tmp", std::ios::binary | std::ios::trunc);
+				output << updated.dump(2) << '\n'; output.close();
+				if (!output || !MoveFileExA("Voltage\\title-presets.json.tmp", "Voltage\\title-presets.json", MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("Save failed");
+				presets = std::move(updated); message = "Preset saved.";
+			} catch (...) { message = "Could not save preset. Check the Voltage folder."; }
+		}
+	}
+	if (ImGui::BeginCombo("Saved presets", "Select a preset")) {
+		for (auto it = presets.begin(); it != presets.end(); ++it) {
+			if (ImGui::Selectable(it.key().c_str())) {
+				try {
+					auto entry = it.value();
+					auto savedText = entry.at("text").get<std::string>();
+					auto color = entry.at("color").get<std::array<float, 3>>();
+					auto glow = entry.at("glow").get<std::array<float, 3>>();
+					bool rainbow = entry.at("rainbow").get<bool>();
+					strncpy_s(title, savedText.c_str(), _TRUNCATE);
+					strncpy_s(name, it.key().c_str(), _TRUNCATE);
+					Events.titletext = title;
+					std::copy(color.begin(), color.end(), Events.titlecolors);
+					std::copy(glow.begin(), glow.end(), Events.titleglowcolors);
+					Events.RGBTitle = rainbow; message = "Preset loaded.";
+				} catch (...) { message = "This preset is invalid."; }
+			}
+		}
+		ImGui::EndCombo();
+	}
+	if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());
+}
+
 void InitImGui()
 {
 	ImGui::CreateContext();
@@ -140,14 +237,12 @@ std::string clean_json(const std::string str) {
 	return sanitizedString;
 }
 
-static int totalpsynet = 0;
 static int switchTabs = 9;
 bool closingthecum = false;
 bool* istrafficmenuopen;
 bool init = false;
 int numberoftimesthecum = 0;
 static int currentmenubg = 0;
-int CurrentItem;
 int ItemsCurrentItem;
 bool isrankselected;
 static const char* menubglistbox_items[16] = { "Stadium", "Utopia Snow", "Haunted Station", "Beach", "Beach Night", "Halloween", "China", "Park Day", "Music", "Throwback Hockey", "Circuit", "Outlaw", "Arc", "Park Snowy", "Tokyo Toon", "Utopia Lux" };
@@ -280,19 +375,19 @@ void LogDatastoreValues()
 		ImGui::Begin("Datastore Values", &datastorelogger);
 
 		TArray<struct FGFxDataStoreTable> t = store->Tables;
-		for (int i = 0; i < t.Num(); i++) {
+		for (int i = 0; i < t.size(); i++) {
 			// Create a collapsible section for each table
-			if (ImGui::CollapsingHeader(("Table: " + t.At(i).Name.ToString()).c_str())) {
+			if (ImGui::CollapsingHeader(("Table: " + t.at(i).Name.ToString()).c_str())) {
 				ImGui::Text("Rows:");
 				ImGui::Indent();
 
-				TArray<struct FGFxDataStoreRow> rows = t.At(i).Rows;
-				for (int k = 0; k < rows.Num(); k++) {
-					if (!rows.At(k).BoundObject)
+				TArray<struct FGFxDataStoreRow> rows = t.at(i).Rows;
+				for (int k = 0; k < rows.size(); k++) {
+					if (!rows.at(k).BoundObject)
 						continue;
 
 					ImGui::Text(("RowIndex " + std::to_string(k)).c_str());
-					ImGui::Text("%d", rows.At(k).BoundObject->RowIndex);
+					ImGui::Text("%d", rows.at(k).BoundObject->RowIndex);
 				}
 
 				ImGui::Unindent();
@@ -300,9 +395,9 @@ void LogDatastoreValues()
 				ImGui::Text("Columns:");
 				ImGui::Indent();
 
-				TArray<struct FGFxDataStoreColumn> columns = t.At(i).Columns;
-				for (int j = 0; j < columns.Num(); j++) {
-					ImGui::Text(columns.At(j).Name.ToString().c_str());
+				TArray<struct FGFxDataStoreColumn> columns = t.at(i).Columns;
+				for (int j = 0; j < columns.size(); j++) {
+					ImGui::Text(columns.at(j).Name.ToString().c_str());
 				}
 
 				ImGui::Unindent();
@@ -555,6 +650,7 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 			ImGui::SameLine();
 			ImGui::PushStyleColor(ImGuiCol_Button, tab == 7 ? active : inactive);
 			if (ImGui::Button("Psynet", tabSize)) { tab = 7; }
+			ImGui::PopStyleColor(8);
 
 			const auto avail = ImGui::GetContentRegionAvail();
 			const auto offset = 195.f;
@@ -568,28 +664,7 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 
 				// Start
 
-				ImGui::Text("Custom Titles:");
-
-				ImGui::Checkbox("Toggle Title", &Events.setcustomtitle);
-				ImGui::SameLine();
-				ImGui::InputText("Title Text", (char*)Events.titletext.c_str(), sizeof(std::string));
-
-				ImGui::Checkbox("Rainbow     ", &Events.RGBTitle);
-				ImGui::SameLine();
-				if (ImGui::Button("Refresh the title on your banner")) { Events.resettitle = true; }
-
-				if (ImGui::CollapsingHeader("Colors")) {
-					ImGui::Indent(15);
-					ImGui::Spacing();
-
-					ImGui::PushItemWidth(width);
-					ImGui::ColorPicker3("Title Color", Events.titlecolors);
-					ImGui::SameLine();
-					ImGui::ColorPicker3("Title Glow", Events.titleglowcolors);
-					ImGui::PopItemWidth();
-
-					ImGui::Unindent();
-				}
+				DrawTitleWorkshop();
 
 				// End
 				ImGui::EndChild();
@@ -609,13 +684,14 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				ImGui::SameLine();
 
 				ImGui::BeginGroup();
-				ImGui::BeginChild(3, { (avail.x - 8) * 0.5f, (avail.y - 8) * 0.189f }, true);
+				ImGui::BeginChild(3, { (avail.x - 8) * 0.5f, (avail.y - 8) * 0.30f }, true);
 				//Start
 				ImGui::Text("Title Spawning:");
 
-				if (ImGui::Button("Spawn All Titles")) { Events.spawntitles = true; }
+				if (ImGui::Button("Spawn All Titles")) { RequestBulkSpawn(3); }
 				ImGui::SameLine();
 				if (ImGui::Button("Reset Inventory")) { Events.syncinventory = true; }
+				DrawBulkSpawnStatus();
 				//End
 				ImGui::EndChild();
 
@@ -819,8 +895,9 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				//start
 				ImGui::Text("Item Sets:");
 
-				if (ImGui::Button("Spawn All")) { Events.spawneveryitem = true; }
-				if (ImGui::Button("Spawn All (Painted)")) { Events.spawneveryitempainted = true; }
+				if (ImGui::Button("Spawn All")) { RequestBulkSpawn(1); }
+				if (ImGui::Button("Spawn All (Painted)")) { RequestBulkSpawn(2); }
+				DrawBulkSpawnStatus();
 
 				ImGui::Separator();
 
@@ -1214,13 +1291,13 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				ImGui::BeginChild(1, { (avail.x - 8) * 0.5f, avail.y * 0.5f }, true);
 				//start
 				ImGui::Text("Rank:");
-				static ImGuiTextFilter rankfilter; rankfilter.Draw("");
+				static ImGuiTextFilter rankfilter; rankfilter.Draw("##rank-filter");
 
 				if (ImGui::BeginListBox("", ImVec2{ 246, 120 }))
 				{
 					for (int n = 0; n < IM_ARRAYSIZE(ranklistbox_items); n++) 
 					{
-						if (rankfilter.PassFilter(Events.PlaylistsForRankEditing[n].c_str()))
+						if (rankfilter.PassFilter(ranklistbox_items[n]))
 						{
 							ImGui::PushID(n);
 							if (ImGui::Selectable(ranklistbox_items[n]))
@@ -1255,33 +1332,26 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				//start
 				ImGui::Text("Playlist:");
 				
-				static ImGuiTextFilter playlistfilter; playlistfilter.Draw("");
-				if (ImGui::BeginListBox("", ImVec2{ 246, 120 }))
+				std::vector<std::string> playlists;
 				{
-					for (int n = 0; n < Events.PlaylistsForRankEditing.size(); n++) 
+					std::lock_guard lock(Events.rankPlaylistsMutex);
+					playlists = Events.PlaylistsForRankEditing;
+				}
+				const bool hasSelection = !Events.selectedplaylisttoedit.empty() &&
+					std::find(playlists.begin(), playlists.end(), Events.selectedplaylisttoedit) != playlists.end();
+				static ImGuiTextFilter playlistfilter;
+				playlistfilter.Draw("##playlist-filter");
+				if (playlists.empty()) ImGui::TextDisabled("No playlist data in this session.");
+				if (ImGui::BeginListBox("##playlists", ImVec2{246, 120}))
+				{
+					for (int n = 0; n < playlists.size(); ++n)
 					{
-						if (!Events.PlaylistsForRankEditing[n].find("null")) continue;
-
-						const bool IsSelected = (Events.selectedplaylisttoedit == Events.PlaylistsForRankEditing[n]);
-
+						const auto& playlist = playlists[n];
+						if (!playlistfilter.PassFilter(playlist.c_str())) continue;
 						ImGui::PushID(n);
-						if (playlistfilter.PassFilter(Events.PlaylistsForRankEditing[n].c_str()))
-						{
-
-							if (ImGui::Selectable(Events.PlaylistsForRankEditing[n].c_str(), &IsSelected, ImGuiSelectableFlags_SelectOnClick)) 
-							{
-								Events.selectedplaylisttoedit = Events.PlaylistsForRankEditing[n];
-							}
-
-							ImGui::PopID();
-						}
-
-						if (IsSelected) 
-						{
-							Events.selectedplaylisttoedit = Events.PlaylistsForRankEditing[n];
-							SelectableColor(IM_COL32(211, 211, 211, 30));
-							ImGui::SetItemDefaultFocus();
-						}
+						if (ImGui::Selectable(playlist.c_str(), Events.selectedplaylisttoedit == playlist))
+							Events.selectedplaylisttoedit = playlist;
+						ImGui::PopID();
 					}
 					ImGui::EndListBox();
 				}
@@ -1305,6 +1375,7 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				ImGui::InputInt("Placement Matches Played", &Events.seasonalwins);*/
 				ImGui::Separator();
 
+				ImGui::BeginDisabled(!hasSelection);
 				if (ImGui::Button("Set Rank")) {
 					Events.seasonrewards = selected_rankitem + 1;
 					if (selected_rankitem == 0)
@@ -1334,6 +1405,7 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 				}
 				ImGui::SameLine();
 				if (ImGui::Button("Reset Rank(s)")) { Events.needtosyncrank = true; }
+				ImGui::EndDisabled();
 				//end
 				ImGui::EndChild();
 				ImGui::EndGroup();
@@ -1466,193 +1538,39 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 			break;
 			case 7:
 			{
-				ImGui::BeginChild(1, {  }, true);
-				//start
-				static ImGuiTextFilter psynetfilter; psynetfilter.Draw("");
-
-				if (ImGui::BeginListBox("", { ImGui::GetWindowWidth() - 40, ImGui::GetWindowHeight() - 65 }))
+				ImGui::BeginChild("##psynet", ImVec2{}, true);
+				static ImGuiTextFilter filter;
+				filter.Draw("##psynet-filter");
+				auto entries = Events.TrafficSnapshot();
+				if (entries.empty()) ImGui::TextDisabled("No traffic recorded in this session.");
+				for (int n = 0; n < entries.size(); ++n)
 				{
-					for (int n = 0; n < Events.psynettrafficlogs.size(); n++) 
+					const auto& entry = entries[n];
+					if (!filter.PassFilter(entry.title.c_str())) continue;
+					ImGui::PushID(n);
+					auto color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+					if (entry.title.starts_with("Request:")) color = GColorList::Yellow.ImColor();
+					if (entry.title.starts_with("Response:")) color = GColorList::Green.ImColor();
+					ImGui::PushStyleColor(ImGuiCol_Text, color);
+					const bool open = ImGui::CollapsingHeader(entry.title.c_str());
+					ImGui::PopStyleColor();
+					if (open)
 					{
-						if (Events.psynettrafficheaders[n].empty())
-							continue;
-
-						const bool IsSelected = (CurrentItem == n);
-
-						std::string ClipboardText;
-						bool copy_to_clipboard = false;
-
-						std::string title = Events.psynettrafficlogs[n];
-
-						if (title == "Response: \"\"")
-							continue;
-
-						if (title.find("Request:") != std::string::npos)
-						{
-							ImGui::PushStyleColor(ImGuiCol_Text, GColorList::Yellow.ImColor());
-						}
-
-						if (title.find("Response: ") != std::string::npos)
-						{
-							ImGui::PushStyleColor(ImGuiCol_Text, GColorList::Green.ImColor());
-						}
-
-						if (title.find("Web Request: ") != std::string::npos)
-						{
-							ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.6f, 0.15f, 0.4f, 1.0f });
-						}
-
-						if (title.find("Web Response: ") != std::string::npos)
-						{
-							ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.6f, 0.2f, 0.6f, 1.0f });
-						}
-
-						if (title.find("SERVICE") != std::string::npos)
-						{
-							Instances.ReplaceString(title, "Response: \"SERVICE", "Service: \"");
-							ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.00000, 0.39216, 0.58824, 1.f });
-						}
-
-						if (title.find("Not Found") != std::string::npos)
-						{
-							continue;
-						}
-
-						if (psynetfilter.PassFilter(title.c_str()))
-						{
-							ImGui::PushID(n);
-							if (ImGui::CollapsingHeader(title.c_str()))
-							{
-								ImGui::PopStyleColor();
-								ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.70196, 0.70196, 0.70196, 1.f });
-
-								ImGui::SetNextItemWidth(1);
-								if (ImGui::BeginPopupContextWindow())
-								{
-									copy_to_clipboard = ImGui::Selectable("Copy to Clipboard");
-									ImGui::EndPopup();
-								}
-
-								if (copy_to_clipboard)
-								{
-									ClipboardText = title;
-								}
-
-								CurrentItem = n;
-
-								ImGui::Indent(20);
-
-								if (ImGui::CollapsingHeader("Header Content"))
-								{
-									ImGui::Indent(20);
-
-									std::vector<std::string> lines;
-
-									// Split headers into lines
-									std::istringstream f(Events.psynettrafficheaders[CurrentItem]);
-									std::string line;
-									while (std::getline(f, line)) {
-										lines.push_back(line);
-									}
-
-									// Display lines in ImGui
-									for (auto& line : lines) {
-										ImGui::Bullet();
-										ImGui::Text("%s", line.c_str());
-									}
-
-									if (copy_to_clipboard)
-									{
-										ClipboardText = Events.psynettrafficheaders[CurrentItem];
-									}
-
-									ImGui::Unindent(20);
-								}
-
-								if (ImGui::CollapsingHeader("Body Content"))
-								{
-									try
-									{
-										json bodyjson = json::parse(Events.psynettrafficbodies[CurrentItem]);
-
-										if (title.find("DSR/ClientMessage") != std::string::npos || title.find("Request: \"DSR/RelayToServer") != std::string::npos)
-										{
-											std::string decode = bodyjson["MessagePayload"].get<std::string>();
-
-											Instances.ReplaceString(decode, "\\\"", "\"");
-
-											bodyjson["MessagePayload"] = json::parse(decode);
-										}
-
-										if (title.find("Party/System") != std::string::npos)
-										{
-											bodyjson["Content"] = json::parse(DecodePartyMessage(Instances.base64_decode(bodyjson["Content"].get<std::string>())));
-										}
-
-										if (title.find("Request: \"Party/SendPartyMessage") != std::string::npos)
-										{
-											bodyjson["Message"] = json::parse(DecodePartyMessage(Instances.base64_decode(bodyjson["Message"].get<std::string>())));
-										}
-
-										display_json(bodyjson);
-
-										if (copy_to_clipboard)
-											ClipboardText = bodyjson.dump(4);
-									}
-
-									catch (json::exception& e) { Console.Error(e.what()); }
-									catch (std::bad_alloc& b) { Console.Error(b.what()); }
-									catch (std::length_error& e) { Console.Error(e.what()); }
-									catch (std::exception& e) { Console.Error(e.what()); }
-									catch (SE_Exception& e) { Console.Error(e.getSeMessage()); }
-									catch (std::bad_exception& e) { Console.Error(e.what()); }
-									catch (curlpp::RuntimeError& e)
-									{
-										Console.Error(e.what());
-									}
-
-									catch (curlpp::LogicError& e)
-									{
-										Console.Error(e.what());
-									}
-
-									catch (std::runtime_error& e)
-									{
-										Console.Error(e.what());
-									}
-
-									catch (curlpp::UnknowException& e)
-									{
-										Console.Error(e.what());
-									}
-								}
-
-								ImGui::Unindent(20);
-								ImGui::PopStyleColor();
-							}
-							ImGui::PopID();
-						}
-
-						if (copy_to_clipboard && ClipboardText.length() > 0)
-						{
-							ImGui::SetClipboardText(ClipboardText.c_str());
-							ClipboardText.clear();
-						}
-
-
-						if (IsSelected) {
-							ImGui::SetItemDefaultFocus();
-						}
-
-						if (totalpsynet < Events.totalrequests)
-							ImGui::SetScrollHereY();
+						ImGui::Indent();
+						if (ImGui::CollapsingHeader("Header Content"))
+							ImGui::TextUnformatted(entry.headers.empty() ? "No headers" : entry.headers.c_str());
+						if (ImGui::CollapsingHeader("Body Content"))
+							ImGui::TextUnformatted(entry.body.empty() ? "No body" : entry.body.c_str());
+						if (ImGui::SmallButton("Copy headers")) ImGui::SetClipboardText(entry.headers.c_str());
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Copy body")) ImGui::SetClipboardText(entry.body.c_str());
+						ImGui::Unindent();
 					}
-					ImGui::EndListBox();
+					ImGui::PopID();
 				}
-
 				ImGui::EndChild();
-				//end
 			}
+
 			break;
 			}
 
@@ -1662,7 +1580,6 @@ HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 			pContext->OMSetRenderTargets(1, &mainRenderTargetView, NULL);
 			ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-			totalpsynet = Events.totalrequests;
 		}
 
 	}
